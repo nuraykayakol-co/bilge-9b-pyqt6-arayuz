@@ -16,6 +16,7 @@ import os
 import sys
 import time
 import threading
+import html
 
 # Windows'ta Triton derleyicisi (CUDA Toolkit + C derleyici) gerektirmesin diye
 # torch.compile / dynamo kapatılır. torch import edilmeden ÖNCE ayarlanmalı.
@@ -560,31 +561,60 @@ class AnaPencere(QMainWindow):
         if yol:
             with open(yol, "w", encoding="utf-8") as f:
                 f.write(self.istem_kutu.toPlainText() + self.cikti_kutu.toPlainText())
-
     def _tokenlastir(self):
         if self.tok is None:
             QMessageBox.information(self, "Bilgi", "Önce modeli yükleyin.")
             return
 
-        # Sondaki görünmez Enter (\n) ve boşlukları temizler
         metin = (self.tk_giris.toPlainText() or self.istem_kutu.toPlainText()).strip()
         if not metin:
+            self.tk_sonuc.clear()
             return
 
-        # Özel başlangıç tokeni (<|im_start|>) eklenmesini engeller
-        ids = self.tok(metin, add_special_tokens=False).input_ids
+        # Checkbox durumuna göre özel tokenleri dahil et veya etme
+        ozel_ekle = self.chk_ozel_token.isChecked()
+        ids = self.tok(metin, add_special_tokens=ozel_ekle).input_ids
         tokenlar = self.tok.convert_ids_to_tokens(ids)
 
-        satirlar = [f"Token sayısı: {len(ids)}   ·   Karakter: {len(metin)}", ""]
+        # Göz yormayan pastel arka plan renkleri (OpenAI Tokenizer tarzı)
+        renkler = ["#ffd8d8", "#d8f0ff", "#d8ffd8", "#fff5d8", "#ebd8ff", "#ffe8d8"]
+        
+        renkli_bloklar = []
+        tablo_satirlari = []
+
         for i, (tid, tk) in enumerate(zip(ids[:3000], tokenlar)):
-            # İsterseniz yanına okunabilir halini (decode) de ekleyebilirsiniz
             okunabilir = self.tok.decode([tid])
-            satirlar.append(f"{i:>5}  {tid:>8}  {tk!r}  ->  {okunabilir!r}")
+            renk = renkler[i % len(renkler)]
+            
+            # HTML içinde bozulmaması için karakterleri güvenli hale getir (escape)
+            guvenli_metin = html.escape(okunabilir).replace(" ", "&nbsp;").replace("\n", "↵<br>")
+            
+            renkli_bloklar.append(
+                f'<span style="background-color: {renk}; color: #111; '
+                f'padding: 2px 4px; margin: 1px; border-radius: 4px; '
+                f'border: 1px solid #ccc; display: inline-block;">{guvenli_metin}</span>'
+            )
+            
+            tablo_satirlari.append(f"{i:>5}  {tid:>8}  {tk!r:<18} ->  {okunabilir!r}")
 
         if len(ids) > 3000:
-            satirlar.append(f"… ({len(ids) - 3000} token daha)")
-        self.tk_sonuc.setPlainText("\n".join(satirlar))
+            tablo_satirlari.append(f"… ({len(ids) - 3000} token daha)")
 
+        # Üstte renkli görünüm, altta sabit genişlikli (monospace) detaylı liste
+        cikti_html = f"""
+        <div style="font-family: sans-serif; font-size: 13px;">
+            <p><b>Token sayısı:</b> {len(ids)} &nbsp;·&nbsp; <b>Karakter:</b> {len(metin)}</p>
+            <div style="line-height: 2.0; padding: 8px; background-color: #f9f9f9; border-radius: 6px; margin-bottom: 12px;">
+                {"".join(renkli_bloklar)}
+            </div>
+            <pre style="font-family: Consolas, monospace; font-size: 12px; color: #333;">{"\n".join(tablo_satirlari)}</pre>
+        </div>
+        """
+        
+        # Not: tk_sonuc bileşeniniz QTextEdit ise setHtml çalışır.
+        # Eğer QPlainTextEdit kullanıyorsanız tk_sonuc'u QTextEdit olarak değiştirmeniz gerekir.
+        self.tk_sonuc.setHtml(cikti_html)
+        
     def closeEvent(self, olay):
         if self.uretici is not None and self.uretici.isRunning():
             self.uretici.durdur()
