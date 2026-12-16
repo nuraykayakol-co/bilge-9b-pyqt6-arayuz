@@ -565,12 +565,22 @@ class AnaPencere(QMainWindow):
         if self.tok is None:
             QMessageBox.information(self, "Bilgi", "Önce modeli yükleyin.")
             return
-        metin = self.tk_giris.toPlainText() or self.istem_kutu.toPlainText()
-        ids = self.tok(metin).input_ids
+
+        # Sondaki görünmez Enter (\n) ve boşlukları temizler
+        metin = (self.tk_giris.toPlainText() or self.istem_kutu.toPlainText()).strip()
+        if not metin:
+            return
+
+        # Özel başlangıç tokeni (<|im_start|>) eklenmesini engeller
+        ids = self.tok(metin, add_special_tokens=False).input_ids
         tokenlar = self.tok.convert_ids_to_tokens(ids)
+
         satirlar = [f"Token sayısı: {len(ids)}   ·   Karakter: {len(metin)}", ""]
         for i, (tid, tk) in enumerate(zip(ids[:3000], tokenlar)):
-            satirlar.append(f"{i:>5}  {tid:>8}  {tk!r}")
+            # İsterseniz yanına okunabilir halini (decode) de ekleyebilirsiniz
+            okunabilir = self.tok.decode([tid])
+            satirlar.append(f"{i:>5}  {tid:>8}  {tk!r}  ->  {okunabilir!r}")
+
         if len(ids) > 3000:
             satirlar.append(f"… ({len(ids) - 3000} token daha)")
         self.tk_sonuc.setPlainText("\n".join(satirlar))
