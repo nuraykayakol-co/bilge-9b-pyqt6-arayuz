@@ -446,17 +446,40 @@ class AnaPencere(QMainWindow):
         # Sekme 3: Tokenizer
         tk = QWidget()
         t = QVBoxLayout(tk)
+
         self.tk_giris = QPlainTextEdit()
         self.tk_giris.setPlaceholderText("Tokenlaştırmak istediğiniz metni yazın…")
         self.tk_giris.setMaximumHeight(120)
         self.tk_giris.setFont(mono)
+        # Canlı mod açıksa metin değiştiğinde otomatik tetikle
+        self.tk_giris.textChanged.connect(self._canli_tokenlastir)
+
+        tk_bar = QHBoxLayout()
         tk_dugme = QPushButton("Tokenlaştır")
         tk_dugme.clicked.connect(self._tokenlastir)
-        self.tk_sonuc = QPlainTextEdit()
+
+        self.chk_ozel_token = QCheckBox("Özel tokenleri ekle")
+        self.chk_ozel_token.setChecked(False)
+        self.chk_ozel_token.stateChanged.connect(self._tokenlastir)
+
+        self.chk_canli = QCheckBox("Yazarken anlık güncelle")
+        self.chk_canli.setChecked(True)
+
+        btn_kopyala = QPushButton("ID'leri Kopyala")
+        btn_kopyala.clicked.connect(self._id_kopyala)
+
+        tk_bar.addWidget(tk_dugme)
+        tk_bar.addWidget(self.chk_ozel_token)
+        tk_bar.addWidget(self.chk_canli)
+        tk_bar.addStretch()
+        tk_bar.addWidget(btn_kopyala)
+
+        self.tk_sonuc = QTextEdit()
         self.tk_sonuc.setReadOnly(True)
         self.tk_sonuc.setFont(mono)
+
         t.addWidget(self.tk_giris)
-        t.addWidget(tk_dugme)
+        t.addLayout(tk_bar)
         t.addWidget(self.tk_sonuc, 1)
         self.sekmeler.addTab(tk, "Tokenizer")
 
@@ -561,66 +584,80 @@ class AnaPencere(QMainWindow):
         if yol:
             with open(yol, "w", encoding="utf-8") as f:
                 f.write(self.istem_kutu.toPlainText() + self.cikti_kutu.toPlainText())
-    def _tokenlastir(self):
-        if self.tok is None:
-            QMessageBox.information(self, "Bilgi", "Önce modeli yükleyin.")
-            return
 
-        metin = (self.tk_giris.toPlainText() or self.istem_kutu.toPlainText()).strip()
-        if not metin:
-            self.tk_sonuc.clear()
-            return
-
-        # Checkbox durumuna göre özel tokenleri dahil et veya etme
-        ozel_ekle = self.chk_ozel_token.isChecked()
-        ids = self.tok(metin, add_special_tokens=ozel_ekle).input_ids
-        tokenlar = self.tok.convert_ids_to_tokens(ids)
-
-        # Göz yormayan pastel arka plan renkleri (OpenAI Tokenizer tarzı)
-        renkler = ["#ffd8d8", "#d8f0ff", "#d8ffd8", "#fff5d8", "#ebd8ff", "#ffe8d8"]
-        
-        renkli_bloklar = []
-        tablo_satirlari = []
-
-        for i, (tid, tk) in enumerate(zip(ids[:3000], tokenlar)):
-            okunabilir = self.tok.decode([tid])
-            renk = renkler[i % len(renkler)]
-            
-            # HTML içinde bozulmaması için karakterleri güvenli hale getir (escape)
-            guvenli_metin = html.escape(okunabilir).replace(" ", "&nbsp;").replace("\n", "↵<br>")
-            
-            renkli_bloklar.append(
-                f'<span style="background-color: {renk}; color: #111; '
-                f'padding: 2px 4px; margin: 1px; border-radius: 4px; '
-                f'border: 1px solid #ccc; display: inline-block;">{guvenli_metin}</span>'
-            )
-            
-            tablo_satirlari.append(f"{i:>5}  {tid:>8}  {tk!r:<18} ->  {okunabilir!r}")
-
-        if len(ids) > 3000:
-            tablo_satirlari.append(f"… ({len(ids) - 3000} token daha)")
-
-        # Üstte renkli görünüm, altta sabit genişlikli (monospace) detaylı liste
-        cikti_html = f"""
-        <div style="font-family: sans-serif; font-size: 13px;">
-            <p><b>Token sayısı:</b> {len(ids)} &nbsp;·&nbsp; <b>Karakter:</b> {len(metin)}</p>
-            <div style="line-height: 2.0; padding: 8px; background-color: #f9f9f9; border-radius: 6px; margin-bottom: 12px;">
-                {"".join(renkli_bloklar)}
-            </div>
-            <pre style="font-family: Consolas, monospace; font-size: 12px; color: #333;">{"\n".join(tablo_satirlari)}</pre>
-        </div>
-        """
-        
-        # Not: tk_sonuc bileşeniniz QTextEdit ise setHtml çalışır.
-        # Eğer QPlainTextEdit kullanıyorsanız tk_sonuc'u QTextEdit olarak değiştirmeniz gerekir.
-        self.tk_sonuc.setHtml(cikti_html)
         
     def closeEvent(self, olay):
         if self.uretici is not None and self.uretici.isRunning():
             self.uretici.durdur()
             self.uretici.wait(5000)
         super().closeEvent(olay)
+        
+    def _canli_tokenlastir(self):
+        if self.chk_canli.isChecked() and self.tok is not None:
+            self._tokenlastir()
 
+    def _id_kopyala(self):
+        if hasattr(self, "son_idler") and self.son_idler:
+            QApplication.clipboard().setText(str(self.son_idler))
+            self.statusBar().showMessage(f"{len(self.son_idler)} token ID'si panoya kopyalandı.", 3000)
+
+    def _tokenlastir(self):
+        if self.tok is None:
+            if self.sender() not in (self.chk_ozel_token, self.tk_giris):
+                QMessageBox.information(self, "Bilgi", "Önce modeli yükleyin.")
+            return
+
+        metin = (self.tk_giris.toPlainText() or self.istem_kutu.toPlainText()).strip()
+        if not metin:
+            self.tk_sonuc.clear()
+            self.son_idler = []
+            return
+
+        ozel_ekle = self.chk_ozel_token.isChecked()
+        ids = self.tok(metin, add_special_tokens=ozel_ekle).input_ids
+        self.son_idler = ids
+        tokenlar = self.tok.convert_ids_to_tokens(ids)
+
+        # Verimlilik hesaplamaları
+        karakter_sayisi = len(metin)
+        token_sayisi = len(ids)
+        kelime_sayisi = len(metin.split())
+        oran = karakter_sayisi / max(token_sayisi, 1)
+
+        renkler = ["#ffd8d8", "#d8f0ff", "#d8ffd8", "#fff5d8", "#ebd8ff", "#ffe8d8"]
+        kutular, liste = [], []
+
+        for i, (tid, tk) in enumerate(zip(ids[:3000], tokenlar)):
+            okunabilir = self.tok.decode([tid])
+            renk = renkler[i % len(renkler)]
+            guvenli = html.escape(okunabilir).replace(" ", "&nbsp;").replace("\n", "↵<br>")
+            ipucu = html.escape(f"Sıra: {i} | ID: {tid} | Ham: {tk!r}")
+            
+            kutular.append(
+                f'<span title="{ipucu}" style="background-color:{renk}; color:#111; '
+                f'padding:2px 5px; margin:2px; border-radius:4px; '
+                f'border:1px solid #bbb; display:inline-block;">{guvenli}</span>'
+            )
+            liste.append(f"{i:>5}  {tid:>8}  {tk!r:<18} ->  {okunabilir!r}")
+
+        if token_sayisi > 3000:
+            liste.append(f"… ({token_sayisi - 3000} token daha)")
+
+        ozet_cubugu = (
+            f"<div style='background:#eef2f7; padding:8px; border-radius:6px; margin-bottom:10px; font-family:sans-serif;'>"
+            f"<b>Token:</b> {token_sayisi} &nbsp;|&nbsp; "
+            f"<b>Karakter:</b> {karakter_sayisi} &nbsp;|&nbsp; "
+            f"<b>Kelime:</b> {kelime_sayisi} &nbsp;|&nbsp; "
+            f"<b>Verimlilik:</b> {oran:.2f} karakter/token"
+            f"</div>"
+        )
+
+        self.tk_sonuc.setHtml(
+            f"{ozet_cubugu}"
+            f"<div style='line-height:2.1; padding:8px; background:#ffffff; border:1px solid #ddd; border-radius:6px; margin-bottom:10px;'>"
+            f"{''.join(kutular)}</div>"
+            f"<pre style='font-family:Consolas, monospace; font-size:12px;'>{chr(10).join(liste)}</pre>"
+        )
 
 def main():
     app = QApplication(sys.argv)
